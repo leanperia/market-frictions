@@ -1,0 +1,58 @@
+name: ci
+
+on:
+  push:
+    branches: [main]
+    tags: ['v*']
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    name: test (Python ${{ matrix.python }}, ${{ matrix.deps }})
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          # Check a fixed dependency set alongside the latest compatible versions.
+          - python: '3.10'
+            deps: pinned
+          - python: '3.10'
+            deps: latest
+          - python: '3.12'
+            deps: latest
+          - python: '3.13'
+            deps: latest
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5
+        with:
+          python-version: ${{ matrix.python }}
+      - name: Build sdist and wheel
+        run: |
+          python -m pip install build
+          python -m build --outdir dist .
+      - name: Install the wheel, not the source tree
+        run: |
+          if [ "${{ matrix.deps }}" = pinned ]; then
+            python -m pip install numpy==2.2.6 pandas==2.2.3 PyYAML==6.0.3 gymnasium==1.2.3
+          fi
+          python -m pip install "$(ls dist/*.whl)[test]"
+          python -m pip check
+          python -c "import importlib.util; assert all(importlib.util.find_spec(p) is None for p in ('torch', 'stable_baselines3'))"
+      - name: Run tests and examples outside the checkout
+        run: |
+          mkdir "$RUNNER_TEMP/run"
+          cp -r tests examples "$RUNNER_TEMP/run/"
+          cd "$RUNNER_TEMP/run"
+          python -c "import market_frictions, pathlib; assert 'site-packages' in market_frictions.__file__, market_frictions.__file__"
+          python -m pytest -q -p no:cacheprovider tests
+          python examples/synthetic_execution.py > /dev/null
+          python examples/equal_weight_capacity.py

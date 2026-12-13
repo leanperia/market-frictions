@@ -1,0 +1,44 @@
+[build-system]
+requires = ["hatchling>=1.27"]
+build-backend = "hatchling.build"
+
+[project]
+name = "market-frictions"
+version = "0.1.0"
+description = "Composable market-friction models (fees, spreads, volume caps, market impact, settlement, board lots) for portfolio backtests and RL environments"
+readme = "README.md"
+license = "MIT"
+license-files = ["LICENSE", "NOTICE.md"]
+requires-python = ">=3.10"
+authors = [{ name = "Lean Louiel Peria" }]
+keywords = ["backtesting", "transaction costs", "market impact", "reinforcement learning", "portfolio", "settlement"]
+classifiers = [
+  "Development Status :: 3 - Alpha",
+  "Intended Audience :: Financial and Insurance Industry",
+  "Intended Audience :: Science/Research",
+  "Programming Language :: Python :: 3",
+  "Topic :: Office/Business :: Financial :: Investment",
+]
+dependencies = [
+  "numpy>=2.2",
+  "pandas>=2.2",
+  "PyYAML>=6.0",
+  "gymnasium>=1.2",
+]
+
+[project.optional-dependencies]
+test = ["pytest>=8"]
+
+[project.urls]
+Repository = "https://github.com/leanperia/market-frictions"
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/market_frictions"]
+
+[tool.hatch.build.targets.sdist]
+include = ["src", "tests", "examples", "README.md", "USE_CASES.md", "WALKTHROUGH.md", "REPRODUCIBILITY.md", "LICENSE", "NOTICE.md", "CITATION.cff", "CHANGELOG.md", "pyproject.toml"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+addopts = "-m 'not slow'"
+markers = ["slow: longer statistical checks"]

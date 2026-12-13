@@ -1,0 +1,9 @@
+# F0 benchmark: BaselineImpactModel charges 10 bps of traded notional.
+friction:
+  level: F0
+  cost_buffer_pct: 0.002
+  impact_model:
+    name: baseline
+    basis_points: 10
+  max_trade_volume_pct: 1.0   # effectively unconstrained for F0
+  layers: []                  # no friction-pipeline layers active
