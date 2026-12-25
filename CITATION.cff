@@ -2,7 +2,7 @@ cff-version: 1.2.0
 message: "If you use this software, please cite market-frictions and include the version you used."
 title: "market-frictions"
 type: software
-version: 0.1.0
+version: 0.2.0
 license: MIT
 repository-code: "https://github.com/leanperia/market-frictions"
 authors:

@@ -20,6 +20,7 @@ Reference:
     https://doi.org/10.5753/bwaif.2023.231144
 """
 
+from typing import Any
 from typing import Dict
 from typing import Mapping
 from typing import Optional
@@ -30,6 +31,7 @@ import numpy as np
 
 from .impact_models import ImpactModel
 from .impact_models import SqrtImpactModel
+from .pipeline import enforce_non_expansive_trades, validate_trade_vector
 from market_frictions import (
     FrictionPipeline,
     FrictionStepDiagnostics,
@@ -83,36 +85,87 @@ class PortfolioOptimizationImpactEnv(gym.Env):
         friction_pipeline: Optional[FrictionPipeline] = None,
         cost_buffer_pct: float = 0.0,
     ) -> None:
-        self.date_list = config["date_list"]
-        price_array = config["price_array"]
-        tech_array = config["tech_array"]
-        self.volatility_array = config.get(
-            "volatility_array", np.ones_like(price_array) * 0.02
+        raw_dates = config["date_list"]
+        self.date_list = (
+            np.array(raw_dates, copy=True)
+            if isinstance(raw_dates, np.ndarray)
+            else list(raw_dates)
         )
-        self.volume_array = config.get("volume_array", np.ones_like(price_array) * 1e6)
+        price_array = np.asarray(config["price_array"])
+        tech_array = config["tech_array"]
+        self.volatility_array = np.array(
+            config.get("volatility_array", np.ones_like(price_array, dtype=np.float64) * 0.02),
+            dtype=np.float64,
+            copy=True,
+        )
+        self.volume_array = np.array(
+            config.get("volume_array", np.ones_like(price_array, dtype=np.float64) * 1e6),
+            dtype=np.float64,
+            copy=True,
+        )
 
-        self.price_array = price_array.astype(np.float32)
-        self.open_array = config.get("open_array", price_array).astype(np.float32)
-        self.policy_price_history_array = config.get(
-            "policy_price_history_array",
-            np.empty((0, price_array.shape[1]), dtype=np.float64),
-        ).astype(np.float64)
+        self.price_array = np.array(price_array, dtype=np.float32, copy=True)
+        self.open_array = np.array(
+            config.get("open_array", price_array), dtype=np.float32, copy=True
+        )
+        self.policy_price_history_array = np.array(
+            config.get(
+                "policy_price_history_array",
+                np.empty((0, price_array.shape[1]), dtype=np.float64),
+            ),
+            dtype=np.float64,
+            copy=True,
+        )
         # Exchange-rule thresholds are price-band boundaries. Preserve quote
         # precision rather than downcasting through float32 at exact bands
         # such as PSE PHP 49.95.
-        self.quote_price_array = config.get("quote_price_array", price_array).astype(np.float64)
-        self.quote_open_array = config.get(
-            "quote_open_array", config.get("open_array", price_array)
-        ).astype(np.float64)
+        self.quote_price_array = np.array(
+            config.get("quote_price_array", price_array), dtype=np.float64, copy=True
+        )
+        self.quote_open_array = np.array(
+            config.get("quote_open_array", config.get("open_array", price_array)),
+            dtype=np.float64,
+            copy=True,
+        )
+        for p_name, p_arr in (
+            ("price_array", self.price_array),
+            ("open_array", self.open_array),
+            ("quote_price_array", self.quote_price_array),
+            ("quote_open_array", self.quote_open_array),
+        ):
+            if p_arr.shape != self.price_array.shape:
+                raise ValueError(
+                    f"{p_name} shape {p_arr.shape} does not match price_array "
+                    f"shape {self.price_array.shape}"
+                )
+            if not np.isfinite(p_arr).all():
+                raise ValueError(f"{p_name} contains non-finite values")
+            if (p_arr <= 0).any():
+                raise ValueError(f"{p_name} must be strictly positive")
+        for m_name, m_arr in (
+            ("volume_array", self.volume_array),
+            ("volatility_array", self.volatility_array),
+        ):
+            if m_arr.shape != self.price_array.shape:
+                raise ValueError(
+                    f"{m_name} shape {m_arr.shape} does not match price_array "
+                    f"shape {self.price_array.shape}"
+                )
+            if not np.isfinite(m_arr).all():
+                raise ValueError(f"{m_name} contains non-finite values")
+            if (m_arr < 0).any():
+                raise ValueError(f"{m_name} must be non-negative")
         # The default share factor of 1.0 treats panel units as legal shares.
         # Panels without explicit dividend rates produce zero cash income.
-        self.share_factor_array = np.asarray(
+        self.share_factor_array = np.array(
             config.get("share_factor_array", np.ones_like(price_array)),
             dtype=np.float64,
+            copy=True,
         )
-        self.dividend_array = np.asarray(
+        self.dividend_array = np.array(
             config.get("dividend_array", np.zeros_like(price_array)),
             dtype=np.float64,
+            copy=True,
         )
         for name, array in (
             ("share_factor_array", self.share_factor_array),
@@ -136,7 +189,7 @@ class PortfolioOptimizationImpactEnv(gym.Env):
         self.halt_mask_provided = halt_array is not None
         if halt_array is None:
             halt_array = np.zeros(price_array.shape, dtype=bool)
-        self.synthetic_halt_array = np.asarray(halt_array, dtype=bool)
+        self.synthetic_halt_array = np.array(halt_array, dtype=bool, copy=True)
         if self.synthetic_halt_array.shape != price_array.shape:
             raise ValueError(
                 f"synthetic_halt_array shape {self.synthetic_halt_array.shape} "
@@ -144,25 +197,28 @@ class PortfolioOptimizationImpactEnv(gym.Env):
             )
         n_stocks = price_array.shape[1]
         history_len = self.policy_price_history_array.shape[0]
-        self.policy_date_history_array = np.asarray(
+        self.policy_date_history_array = np.array(
             config.get(
                 "policy_date_history_array", np.empty(0, dtype="datetime64[ns]")
             ),
             dtype="datetime64[ns]",
+            copy=True,
         )
-        self.policy_dividend_history_array = np.asarray(
+        self.policy_dividend_history_array = np.array(
             config.get(
                 "policy_dividend_history_array",
                 np.zeros((0, n_stocks), dtype=np.float64),
             ),
             dtype=np.float64,
+            copy=True,
         )
-        self.policy_synthetic_halt_history_array = np.asarray(
+        self.policy_synthetic_halt_history_array = np.array(
             config.get(
                 "policy_synthetic_halt_history_array",
                 np.zeros((0, n_stocks), dtype=bool),
             ),
             dtype=bool,
+            copy=True,
         )
         if (
             "policy_date_history_array" in config
@@ -210,7 +266,15 @@ class PortfolioOptimizationImpactEnv(gym.Env):
         self.tech_array = tech_array.astype(np.float32) * 2**-7
 
         self.stock_dim = self.price_array.shape[1]
-        self.stock_symbols = config["tic_list"]
+        raw_tics = config["tic_list"]
+        self.stock_symbols = (
+            np.array(raw_tics, copy=True)
+            if isinstance(raw_tics, np.ndarray)
+            else list(raw_tics)
+        )
+        initial_amount = float(initial_amount)
+        if not np.isfinite(initial_amount) or initial_amount < 0.0:
+            raise ValueError(f"initial_amount must be finite and non-negative; got {initial_amount!r}")
         self._initial_amount = initial_amount
         self.initial_capital = initial_amount  # runner compatibility
         self._reward_scaling = reward_scaling
@@ -389,6 +453,85 @@ class PortfolioOptimizationImpactEnv(gym.Env):
             self.stock_symbols,
         )
 
+    def _has_settlement_layer(self) -> bool:
+        return self.friction_pipeline is not None and any(
+            getattr(layer, "name", "") == "settlement"
+            for layer in self.friction_pipeline.layers
+        )
+
+    def _estimate_sell_impact_cost(
+        self,
+        trades: np.ndarray,
+        prices: np.ndarray,
+        volatility: np.ndarray,
+        volume: np.ndarray,
+    ) -> float:
+        sell_only = np.where(trades < 0, trades, 0)
+        if not np.any(sell_only < 0):
+            return 0.0
+        return estimate_impact_cost(
+            self.impact_model,
+            sell_only,
+            prices,
+            volatility,
+            volume,
+            self.stock_symbols,
+        )
+
+    def _authoritative_in_transit_cash(self) -> float:
+        """Read pending in-transit cash directly from SettlementLag layer(s), not mutable diagnostics."""
+        if self.friction_pipeline is None:
+            return 0.0
+        from .settlement import SettlementLag
+
+        return float(
+            sum(
+                layer._in_transit_total()
+                for layer in self.friction_pipeline.layers
+                if isinstance(layer, SettlementLag)
+            )
+        )
+
+    def _estimate_stateless_after_trade(
+        self,
+        cash: float,
+        trades: np.ndarray,
+        prices: np.ndarray,
+        volume: np.ndarray,
+        volatility: np.ndarray,
+        target_weights: Optional[np.ndarray],
+        diagnostics: Optional[Dict],
+    ) -> Tuple[float, float]:
+        """Estimate explicit fee/spread cash deductions and sell-side costs without mutating layers."""
+        if self.friction_pipeline is None:
+            return float(cash), 0.0
+
+        exec_index = self._active_exec_index
+        diag_copy = FrictionStepDiagnostics.coerce(diagnostics).to_dict()
+        diag_copy["sell_side_costs"] = 0.0
+        ctx = TradeContext(
+            time=exec_index,
+            date=self.date_list[exec_index],
+            prices=prices.copy(),
+            volume=volume.copy(),
+            volatility=volatility.copy(),
+            holdings=(self.holdings + trades).copy(),
+            cash=float(cash),
+            target_weights=(
+                target_weights.copy()
+                if target_weights is not None
+                else np.zeros(1 + self.stock_dim, dtype=np.float32)
+            ),
+            trades=trades.copy(),
+            quoted_prices=self.quoted_execution_prices_for_time(exec_index).copy(),
+            close_prices=self.price_array[exec_index].copy(),
+            open_prices=self.open_array[exec_index].copy(),
+            share_factors=self.share_factor_array[exec_index].copy(),
+            diagnostics=diag_copy,
+        )
+        ctx = self.friction_pipeline.estimate_after_trade(ctx)
+        return float(ctx.cash), float(ctx.diagnostics.get("sell_side_costs", 0.0))
+
     def _apply_stateless_after_trade_costs(
         self,
         cash: float,
@@ -399,39 +542,16 @@ class PortfolioOptimizationImpactEnv(gym.Env):
         target_weights: Optional[np.ndarray],
         diagnostics: Optional[Dict],
     ) -> float:
-        """Estimate explicit fee/spread cash deductions without mutating layers.
-
-        Fees and spread are stateless after-trade cash costs. Settlement also
-        has an after-trade hook, but it queues proceeds and must not be invoked
-        during affordability checks because it is stateful and does not change
-        immediate cash anyway.
-        """
-        if self.friction_pipeline is None:
-            return float(cash)
-
-        exec_index = self._active_exec_index
-        ctx = TradeContext(
-            time=exec_index,
-            date=self.date_list[exec_index],
-            prices=prices,
-            volume=volume,
-            volatility=volatility,
-            holdings=self.holdings + trades,
-            cash=float(cash),
-            target_weights=(
-                target_weights
-                if target_weights is not None
-                else np.zeros(1 + self.stock_dim, dtype=np.float32)
-            ),
-            trades=trades,
-            quoted_prices=self.quoted_execution_prices_for_time(exec_index),
-            close_prices=self.price_array[exec_index],
-            open_prices=self.open_array[exec_index],
-            share_factors=self.share_factor_array[exec_index],
-            diagnostics=FrictionStepDiagnostics.coerce(diagnostics).to_dict(),
+        est_cash, _ = self._estimate_stateless_after_trade(
+            cash,
+            trades,
+            prices,
+            volume,
+            volatility,
+            target_weights,
+            diagnostics,
         )
-        ctx = self.friction_pipeline.estimate_after_trade(ctx)
-        return float(ctx.cash)
+        return est_cash
 
     def _cash_after_trades_estimate(
         self,
@@ -464,6 +584,48 @@ class PortfolioOptimizationImpactEnv(gym.Env):
             )
         return cash
 
+    def _meets_cash_floor(
+        self,
+        trades: np.ndarray,
+        prices: np.ndarray,
+        volatility: np.ndarray,
+        volume: np.ndarray,
+        *,
+        include_pipeline_costs: bool,
+        target_weights: Optional[np.ndarray],
+        diagnostics: Optional[Dict],
+        minimum_cash: float,
+        reserve_settlement: bool,
+    ) -> bool:
+        trades_f = trades.astype(np.float64)
+        prices_f = prices.astype(np.float64)
+        buys = float(np.where(trades_f > 0, trades_f * prices_f, 0.0).sum())
+        sells = float(np.where(trades_f < 0, -trades_f * prices_f, 0.0).sum())
+        cash = float(self._cash_balance + sells - buys)
+        cash -= self._estimate_impact_cost(trades, prices, volatility, volume)
+        pipeline_sell_costs = 0.0
+        if include_pipeline_costs:
+            cash, pipeline_sell_costs = self._estimate_stateless_after_trade(
+                cash,
+                trades,
+                prices,
+                volume,
+                volatility,
+                target_weights,
+                diagnostics,
+            )
+        required_cash = float(minimum_cash)
+        if reserve_settlement:
+            existing_in_transit = self._authoritative_in_transit_cash()
+            sell_impact = self._estimate_sell_impact_cost(trades, prices, volatility, volume)
+            new_net_sell = max(0.0, sells - (pipeline_sell_costs + sell_impact))
+            required_cash = max(required_cash, existing_in_transit + new_net_sell)
+        cash_scale = max(
+            1.0, abs(self._cash_balance), buys, sells, abs(cash), abs(required_cash)
+        )
+        ulp_tol = 64.0 * np.finfo(np.float64).eps * cash_scale
+        return cash >= required_cash - ulp_tol
+
     def _scale_buys_to_cash(
         self,
         trades: np.ndarray,
@@ -475,56 +637,103 @@ class PortfolioOptimizationImpactEnv(gym.Env):
         include_pipeline_costs: bool = False,
         target_weights: Optional[np.ndarray] = None,
         minimum_cash: float = 0.0,
+        reserve_settlement: bool = False,
     ) -> np.ndarray:
-        """Scale buy trades down if estimated trade+impact costs exceed cash.
+        """Scale trades down if estimated trade+impact+pipeline costs breach the cash floor.
 
-        This is a guardrail under the normal friction-level cost buffers. It
-        runs before the friction pipeline, so later board-lot rounding can
-        still restore legal PSE lot sizes after any scaling.
+        When ``reserve_settlement=True``, also reserves both existing pending
+        proceeds and newly generated net sale proceeds so neither buy-side
+        costs nor negative-net-proceeds sells can spend into unsettled cash.
         """
         trades = trades.copy()
-        buy_mask = trades > 0
-        if not buy_mask.any():
+        if not np.any(trades != 0):
             return trades
 
-        if self._cash_after_trades_estimate(
+        if self._meets_cash_floor(
             trades,
             prices,
             volatility,
             volume,
-            include_impact=True,
             include_pipeline_costs=include_pipeline_costs,
             target_weights=target_weights,
             diagnostics=diagnostics,
-        ) >= float(minimum_cash) - EPS:
+            minimum_cash=minimum_cash,
+            reserve_settlement=reserve_settlement,
+        ):
             return trades
 
         original = trades.copy()
-        lo, hi = 0.0, 1.0
-        best = trades.copy()
-        best[buy_mask] = 0
-        for _ in range(24):
-            mid = (lo + hi) / 2.0
-            candidate = original.copy()
-            candidate[buy_mask] = np.floor(original[buy_mask].astype(np.float64) * mid).astype(original.dtype)
-            if self._cash_after_trades_estimate(
-                candidate,
-                prices,
-                volatility,
-                volume,
-                include_impact=True,
-                include_pipeline_costs=include_pipeline_costs,
-                target_weights=target_weights,
-                diagnostics=diagnostics,
-            ) >= float(minimum_cash) - EPS:
-                best = candidate
-                lo = mid
-            else:
-                hi = mid
+        buy_mask = trades > 0
+        zero_buys = trades.copy()
+        zero_buys[buy_mask] = 0
+
+        if buy_mask.any() and self._meets_cash_floor(
+            zero_buys,
+            prices,
+            volatility,
+            volume,
+            include_pipeline_costs=include_pipeline_costs,
+            target_weights=target_weights,
+            diagnostics=diagnostics,
+            minimum_cash=minimum_cash,
+            reserve_settlement=reserve_settlement,
+        ):
+            lo, hi = 0.0, 1.0
+            best = zero_buys.copy()
+            for _ in range(24):
+                mid = (lo + hi) / 2.0
+                candidate = original.copy()
+                candidate[buy_mask] = np.floor(
+                    original[buy_mask].astype(np.float64) * mid
+                ).astype(original.dtype)
+                if self._meets_cash_floor(
+                    candidate,
+                    prices,
+                    volatility,
+                    volume,
+                    include_pipeline_costs=include_pipeline_costs,
+                    target_weights=target_weights,
+                    diagnostics=diagnostics,
+                    minimum_cash=minimum_cash,
+                    reserve_settlement=reserve_settlement,
+                ):
+                    best = candidate
+                    lo = mid
+                else:
+                    hi = mid
+        else:
+            # Sells themselves produce negative net proceeds that breach the
+            # cash/settlement floor (e.g., extreme impact or per-share/minimum
+            # fees exceeding gross notional). Drop buys and binary-search sells
+            # downward from zero until the floor holds.
+            sell_mask = zero_buys < 0
+            lo, hi = 0.0, 1.0
+            best = np.zeros_like(trades)
+            if sell_mask.any():
+                for _ in range(24):
+                    mid = (lo + hi) / 2.0
+                    candidate = np.zeros_like(trades)
+                    candidate[sell_mask] = -np.floor(
+                        np.abs(zero_buys[sell_mask]).astype(np.float64) * mid
+                    ).astype(original.dtype)
+                    if self._meets_cash_floor(
+                        candidate,
+                        prices,
+                        volatility,
+                        volume,
+                        include_pipeline_costs=include_pipeline_costs,
+                        target_weights=target_weights,
+                        diagnostics=diagnostics,
+                        minimum_cash=minimum_cash,
+                        reserve_settlement=reserve_settlement,
+                    ):
+                        best = candidate
+                        lo = mid
+                    else:
+                        hi = mid
 
         diagnostics = FrictionStepDiagnostics.coerce(diagnostics)
-        blocked = np.zeros_like(trades)
-        blocked[buy_mask] = original[buy_mask] - best[buy_mask]
+        blocked = np.abs(original - best).astype(np.int64)
         diagnostics.add_array("blocked_by_cash", blocked)
         diagnostics["cash_scale"] = float(lo)
         return best
@@ -564,7 +773,60 @@ class PortfolioOptimizationImpactEnv(gym.Env):
             diagnostics=diagnostics,
         )
         ctx = self.friction_pipeline.after_cash_scaling(ctx)
-        return np.asarray(ctx.trades, dtype=trades.dtype), ctx.diagnostics.clone()
+        return self._validate_hook_trades(ctx.trades, "after_cash_scaling"), ctx.diagnostics.clone()
+
+    def _validate_hook_trades(self, trades: Any, hook_name: str) -> np.ndarray:
+        """Validate trade vector returned by a friction hook (shape, dtype, range, integrality)."""
+        return validate_trade_vector(trades, self.stock_dim, hook_name)
+
+    @staticmethod
+    def _enforce_non_expansive_trades(
+        trades: np.ndarray, ceiling_trades: np.ndarray
+    ) -> np.ndarray:
+        """Clamp hook outputs so friction layers can only reduce/quantize intended trades."""
+        return enforce_non_expansive_trades(trades, ceiling_trades)
+
+    def _reapply_board_lot_layers(
+        self,
+        trades: np.ndarray,
+        prices: np.ndarray,
+        volume: np.ndarray,
+        volatility: np.ndarray,
+        target_weights: np.ndarray,
+        diagnostics: FrictionStepDiagnostics,
+    ) -> tuple[np.ndarray, FrictionStepDiagnostics]:
+        """Re-apply any BoardLotRounding layers in the pipeline to ensure legal lots."""
+        if self.friction_pipeline is None:
+            return trades, diagnostics
+        from .board_lots import BoardLotRounding
+
+        lot_layers = [
+            layer
+            for layer in self.friction_pipeline.layers
+            if isinstance(layer, BoardLotRounding)
+        ]
+        if not lot_layers:
+            return trades, diagnostics
+        exec_index = self._active_exec_index
+        ctx = TradeContext(
+            time=exec_index,
+            date=self.date_list[exec_index],
+            prices=prices,
+            volume=volume,
+            volatility=volatility,
+            holdings=self.holdings,
+            cash=self._cash_balance,
+            target_weights=target_weights,
+            trades=trades.copy(),
+            quoted_prices=self.quoted_execution_prices_for_time(exec_index),
+            close_prices=self.price_array[exec_index],
+            open_prices=self.open_array[exec_index],
+            share_factors=self.share_factor_array[exec_index],
+            diagnostics=diagnostics,
+        )
+        for layer in lot_layers:
+            ctx = layer.after_cash_scaling(ctx)
+        return self._validate_hook_trades(ctx.trades, "board_lots"), ctx.diagnostics.clone()
 
     # ── Softmax normalisation (original paper, numerically stable) ────
 
@@ -813,6 +1075,7 @@ class PortfolioOptimizationImpactEnv(gym.Env):
         # Layers can clip trades and round to board lots. The context uses
         # the impact-adjusted execution price as the notional basis for fees,
         # spread and settlement.
+        intended_trades = trades_in_shares.copy()
         if self.friction_pipeline is not None:
             ctx = TradeContext(
                 time=exec_index,
@@ -831,13 +1094,25 @@ class PortfolioOptimizationImpactEnv(gym.Env):
                 diagnostics=pre_pipeline_diagnostics,
             )
             ctx = self.friction_pipeline.before_trade(ctx)
-            trades_in_shares = np.asarray(ctx.trades, dtype=trades_in_shares.dtype)
+            trades_in_shares = self._validate_hook_trades(ctx.trades, "before_trade")
             effective_exec_prices = np.asarray(ctx.prices, dtype=np.float32)
             self._cash_balance = ctx.cash
             self._last_friction_diagnostics = ctx.diagnostics.clone()
+            max_sell_pre = -self.holdings.astype(np.int64)
+            clipped_pre = np.maximum(trades_in_shares, max_sell_pre)
+            short_blocked_pre = clipped_pre - trades_in_shares
+            if np.any(short_blocked_pre > 0):
+                self._last_friction_diagnostics.add_array(
+                    "blocked_by_short_limit", short_blocked_pre.astype(np.int64)
+                )
+            trades_in_shares = self._enforce_non_expansive_trades(
+                clipped_pre, intended_trades
+            )
         else:
             self._last_friction_diagnostics = FrictionStepDiagnostics()
 
+        min_cash_floor = reinvestment_cash_floor if reinvest_dividends else 0.0
+        reserve_settlement = self._has_settlement_layer()
         trades_in_shares = self._scale_buys_to_cash(
             trades_in_shares,
             effective_exec_prices,
@@ -846,18 +1121,114 @@ class PortfolioOptimizationImpactEnv(gym.Env):
             self._last_friction_diagnostics,
             include_pipeline_costs=True,
             target_weights=weights,
-            minimum_cash=(
-                reinvestment_cash_floor if reinvest_dividends else 0.0
-            ),
+            minimum_cash=min_cash_floor,
+            reserve_settlement=reserve_settlement,
         )
-        trades_in_shares, self._last_friction_diagnostics = self._reapply_post_cash_quantizers(
-            trades_in_shares,
-            effective_exec_prices,
-            volume,
-            volatility,
-            weights,
-            self._last_friction_diagnostics,
+        post_cash_trades = trades_in_shares.copy()
+        trades_in_shares, self._last_friction_diagnostics = (
+            self._reapply_post_cash_quantizers(
+                trades_in_shares,
+                effective_exec_prices,
+                volume,
+                volatility,
+                weights,
+                self._last_friction_diagnostics,
+            )
         )
+        # Final validation & defensive guards immediately before execution
+        # (covers no-shorting, mode/intent non-expansion, board lots, and
+        # cash/settlement/reinvestment floors after any custom hook).
+        trades_in_shares = self._validate_hook_trades(
+            trades_in_shares, "after_cash_scaling"
+        )
+        max_sell = -self.holdings.astype(np.int64)
+        clipped_trades = np.maximum(trades_in_shares, max_sell)
+        short_blocked = clipped_trades - trades_in_shares
+        if np.any(short_blocked > 0):
+            self._last_friction_diagnostics.add_array(
+                "blocked_by_short_limit", short_blocked.astype(np.int64)
+            )
+        trades_in_shares = self._enforce_non_expansive_trades(
+            clipped_trades, post_cash_trades
+        )
+
+        # Ensure board-lot legality and affordability both hold simultaneously
+        # (protects against custom post-cash hooks breaking board lots, conflicting
+        # multi-lot layers, or shrinking a sell below a minimum-commission threshold).
+        for _ in range(64):
+            before_pass = trades_in_shares.copy()
+            trades_in_shares, self._last_friction_diagnostics = (
+                self._reapply_board_lot_layers(
+                    trades_in_shares,
+                    effective_exec_prices,
+                    volume,
+                    volatility,
+                    weights,
+                    self._last_friction_diagnostics,
+                )
+            )
+            trades_in_shares = self._enforce_non_expansive_trades(
+                trades_in_shares, before_pass
+            )
+            if np.any(trades_in_shares != 0) and not self._meets_cash_floor(
+                trades_in_shares,
+                effective_exec_prices,
+                volatility,
+                volume,
+                include_pipeline_costs=True,
+                target_weights=weights,
+                diagnostics=self._last_friction_diagnostics,
+                minimum_cash=min_cash_floor,
+                reserve_settlement=reserve_settlement,
+            ):
+                trades_in_shares = self._scale_buys_to_cash(
+                    trades_in_shares,
+                    effective_exec_prices,
+                    volatility,
+                    volume,
+                    self._last_friction_diagnostics,
+                    include_pipeline_costs=True,
+                    target_weights=weights,
+                    minimum_cash=min_cash_floor,
+                    reserve_settlement=reserve_settlement,
+                )
+                continue
+            if np.array_equal(trades_in_shares, before_pass):
+                break
+        else:
+            # Did not reach a fixed point within 64 passes (e.g. conflicting
+            # coprime BoardLotRounding layers). Zero any non-lot-fixed asset
+            # and re-verify affordability so illegal quantities never execute.
+            check_lots, _ = self._reapply_board_lot_layers(
+                trades_in_shares,
+                effective_exec_prices,
+                volume,
+                volatility,
+                weights,
+                FrictionStepDiagnostics(),
+            )
+            non_fixed = check_lots != trades_in_shares
+            if np.any(non_fixed):
+                blocked = np.zeros_like(trades_in_shares)
+                blocked[non_fixed] = np.abs(trades_in_shares[non_fixed])
+                self._last_friction_diagnostics.add_array("blocked_by_lot", blocked)
+                trades_in_shares = trades_in_shares.copy()
+                trades_in_shares[non_fixed] = 0
+            if np.any(trades_in_shares != 0) and not self._meets_cash_floor(
+                trades_in_shares,
+                effective_exec_prices,
+                volatility,
+                volume,
+                include_pipeline_costs=True,
+                target_weights=weights,
+                diagnostics=self._last_friction_diagnostics,
+                minimum_cash=min_cash_floor,
+                reserve_settlement=reserve_settlement,
+            ):
+                self._last_friction_diagnostics.add_array(
+                    "blocked_by_cash", np.abs(trades_in_shares).astype(np.int64)
+                )
+                trades_in_shares = np.zeros_like(trades_in_shares)
 
         # ── 4. Execute trades through impact model ────────────────────
         total_impact_cost = 0.0
@@ -919,9 +1290,15 @@ class PortfolioOptimizationImpactEnv(gym.Env):
         self.impact_model.end_day(self.date_list[exec_index])
 
         # ── 5b. Friction pipeline (after trade) ──────────────────────
+        # Reset sell_side_costs to authoritative impact sell-side cost before
+        # running after_trade so no pre-trade/after-cash-scaling hook can poison
+        # SettlementLag's net sell proceeds calculation (without injecting a
+        # spurious key on empty-pipeline F0 steps).
         if total_sell_impact_cost > 0:
             self._last_friction_diagnostics.add_scalar("impact_sell_side_cost", total_sell_impact_cost)
-            self._last_friction_diagnostics.add_scalar("sell_side_costs", total_sell_impact_cost)
+            self._last_friction_diagnostics["sell_side_costs"] = float(total_sell_impact_cost)
+        elif "sell_side_costs" in self._last_friction_diagnostics:
+            del self._last_friction_diagnostics["sell_side_costs"]
 
         if self.friction_pipeline is not None:
             ctx = TradeContext(
@@ -946,27 +1323,46 @@ class PortfolioOptimizationImpactEnv(gym.Env):
 
         # ── 5c. Clamp cash invariant: if costs nibbled cash slightly
         # below zero despite the cost buffer, clamp to 0 and record the
-        # shortfall as a diagnostic.  Anything beyond the tolerance is a
-        # real bug worth surfacing — log it via the diagnostics dict.
+        # shortfall as a diagnostic.  Pure IEEE-754 rounding dust on an
+        # exact-budget fill snaps cleanly to 0 without spurious shortfall.
         if self._cash_balance < 0:
             shortfall = float(-self._cash_balance)
-            tol = 0.001 * self._initial_amount
-            self._last_friction_diagnostics["cash_shortfall"] = shortfall
-            if shortfall > tol:
-                self._last_friction_diagnostics["cash_shortfall_over_tol"] = True
+            dust_scale = max(1.0, self._initial_amount, total_traded_value)
+            dust_tol = 64.0 * np.finfo(np.float64).eps * dust_scale
+            if shortfall > dust_tol:
+                tol = 0.001 * self._initial_amount
+                self._last_friction_diagnostics["cash_shortfall"] = shortfall
+                if shortfall > tol:
+                    self._last_friction_diagnostics["cash_shortfall_over_tol"] = True
             self._cash_balance = 0.0
 
+        in_transit_after = (
+            self._authoritative_in_transit_cash()
+            if self._has_settlement_layer()
+            else float(self._last_friction_diagnostics.get("in_transit_cash", 0.0))
+        )
+        settled_after_exec = max(0.0, float(self._cash_balance) - in_transit_after)
         if reinvest_dividends:
             reinvestment_spent = max(
                 0.0,
                 reinvestment_cash_before_execution - float(self._cash_balance),
             )
-            self._dividend_reinvestment_cash = max(
-                0.0,
-                float(self._dividend_reinvestment_cash) - reinvestment_spent,
+            self._dividend_reinvestment_cash = min(
+                settled_after_exec,
+                max(
+                    0.0,
+                    float(self._dividend_reinvestment_cash) - reinvestment_spent,
+                ),
             )
         else:
             reinvestment_spent = 0.0
+            # Tagged dividend cash can never exceed actual settled cash remaining
+            # after execution (prevents ordinary rebalances from preserving stale
+            # dividend tags backed by equity-sale or unsettled proceeds).
+            self._dividend_reinvestment_cash = min(
+                max(0.0, float(self._dividend_reinvestment_cash)),
+                settled_after_exec,
+            )
 
         # Under F0, execution was yesterday's close relative to the valuation
         # bar. Credit the current ex-date only now, using the holdings that
@@ -977,6 +1373,11 @@ class PortfolioOptimizationImpactEnv(gym.Env):
                 self._cash_balance += dividend_income
                 self._dividend_reinvestment_cash += dividend_income
             self._last_dividend_income = dividend_income
+            settled_after_div = max(0.0, float(self._cash_balance) - in_transit_after)
+            self._dividend_reinvestment_cash = min(
+                max(0.0, float(self._dividend_reinvestment_cash)),
+                settled_after_div,
+            )
 
         # ── 6. Post-trade portfolio value and actual weights ──────────
         # Mark holdings at the unaffected close to keep the agent's permanent

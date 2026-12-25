@@ -38,6 +38,7 @@
   ],
   "cases": {
     "nyse__F0": {
+      "trace_sha256": "96ae06227e5cde1ba16c3a48ea795068e4c539732eef12e748a8e62fca73018b",
       "rewards": [
         0.046949501163863754,
         0.04844819309201488,
@@ -47,13 +48,13 @@
         -0.07556695787221639,
         0.04087775975261169
       ],
-      "dividend_income": 2991,
       "final_equity": 103740.74574999999,
       "steps": 7,
-      "trace_sha256": "06285adfcdb891d508fa6e004a352a75ebd91ede68ffbe880aefd7e6c7b68250",
-      "trades": 10
+      "trades": 10,
+      "dividend_income": 2991.0
     },
     "nyse__F1": {
+      "trace_sha256": "d77d250d39bfd1daed213a2416f2661fa46e9a88da3041aad1b33ff189f559a5",
       "rewards": [
         0.04890710912104399,
         0.04844854319775556,
@@ -63,13 +64,13 @@
         -0.07357207266225894,
         0.0447758270358644
       ],
-      "dividend_income": 2993.25,
       "final_equity": 106732.3992207,
       "steps": 7,
-      "trace_sha256": "9c1644e76aa1d1109bd2448be0c44a689f06d91f5e5a9589ec2f54cdb377ee63",
-      "trades": 10
+      "trades": 10,
+      "dividend_income": 2993.25
     },
     "nyse__F2": {
+      "trace_sha256": "097122510e45e9d076f91c75643436574c2d5f5e75003e8be4617cbead987e64",
       "rewards": [
         0.010907793688376122,
         0.012414703776897266,
@@ -79,29 +80,29 @@
         -0.07644529043391357,
         0.007923279351862864
       ],
-      "dividend_income": 750,
       "final_equity": 99999.3501049617,
       "steps": 7,
-      "trace_sha256": "1a884384a0c09dc6a753bd2b72bcdda82fe06fc67f25109cb1a20c5ddfe418f0",
-      "trades": 11
+      "trades": 11,
+      "dividend_income": 750.0
     },
     "nyse__F3": {
+      "trace_sha256": "b4b9bf3301de2e88c74782da623edcb55267da45819bfa2d08f7d997988fbb9d",
       "rewards": [
         0.010907793688376122,
         0.012414703776897266,
-        0.036538893594678164,
-        -0.01896038639414181,
-        0.025052203315154516,
-        -0.05820405300508247,
-        0.007202665695497382
+        0.03649645445449524,
+        -0.018932396605943244,
+        0.0250523473877374,
+        -0.05820433933356081,
+        0.007182717381105364
       ],
-      "dividend_income": 750,
-      "final_equity": 100599.86485314582,
+      "final_equity": 100598.47497814204,
       "steps": 7,
-      "trace_sha256": "e43563996d76ab0e5f12fb1e420ce0dcb8330e68f757ee933f71f5ed7db6ac76",
-      "trades": 11
+      "trades": 11,
+      "dividend_income": 750.0
     },
     "pse__F0": {
+      "trace_sha256": "96ae06227e5cde1ba16c3a48ea795068e4c539732eef12e748a8e62fca73018b",
       "rewards": [
         0.046949501163863754,
         0.04844819309201488,
@@ -111,13 +112,13 @@
         -0.07556695787221639,
         0.04087775975261169
       ],
-      "dividend_income": 2991,
       "final_equity": 103740.74574999999,
       "steps": 7,
-      "trace_sha256": "06285adfcdb891d508fa6e004a352a75ebd91ede68ffbe880aefd7e6c7b68250",
-      "trades": 10
+      "trades": 10,
+      "dividend_income": 2991.0
     },
     "pse__F1": {
+      "trace_sha256": "775060e927afb75c37fa335ec07f8c303133969ce1b7a2672ff710901f8a88e6",
       "rewards": [
         0.040577990116626404,
         0.04846391682441534,
@@ -127,13 +128,13 @@
         -0.08963563349395876,
         0.013070122587968858
       ],
-      "dividend_income": 2984.25,
       "final_equity": 101780.2970875,
       "steps": 7,
-      "trace_sha256": "877035d09bce872011941eb6c0210c1ebff46ef50dcbd6547b8471b997ad19b4",
-      "trades": 10
+      "trades": 10,
+      "dividend_income": 2984.25
     },
     "pse__F2": {
+      "trace_sha256": "b9a24f4f34674568a1f02b78eff02304671260d81e8e044cf8b34a5fa8eeab31",
       "rewards": [
         0.008822289441637054,
         0.012425038760920598,
@@ -143,13 +144,13 @@
         -0.08616902328839274,
         -0.017566626755841912
       ],
-      "dividend_income": 750,
       "final_equity": 96904.10606043892,
       "steps": 7,
-      "trace_sha256": "e8c1b79dc7bbe296ea55bc4f5a4ed890e3b7f058f007ad65d52c318cc135b2d1",
-      "trades": 11
+      "trades": 11,
+      "dividend_income": 750.0
     },
     "pse__F3": {
+      "trace_sha256": "0510db7bf4c09b83a16d226eb695d511770be28c705a80de691fb4ba75f25438",
       "rewards": [
         0.008822289441637054,
         0.012425038760920598,
@@ -159,11 +160,10 @@
         -0.0801615876257542,
         -0.024200346229481244
       ],
-      "dividend_income": 750,
       "final_equity": 96507.37380094995,
       "steps": 7,
-      "trace_sha256": "32cfd8938dbd60494bfb5bbfae14269361404afc0cd0c82d7d02d45bb175041d",
-      "trades": 11
+      "trades": 11,
+      "dividend_income": 750.0
     }
   },
   "initial_amount": 100000,

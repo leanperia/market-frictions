@@ -22,16 +22,24 @@ class AdvCap(FrictionLayer):
     name = "adv_cap"
 
     def __init__(self, adv20_array: np.ndarray, max_pov: float = 0.10) -> None:
-        self.adv20_array = np.asarray(adv20_array)
-        if self.adv20_array.ndim != 2:
+        arr = np.array(adv20_array, dtype=np.float64, copy=True)
+        if arr.ndim != 2:
             raise ValueError("adv20_array must be (time, asset)")
-        self.max_pov = float(max_pov)
+        if not np.isfinite(arr).all() or (arr < 0.0).any():
+            raise ValueError("adv20_array must contain finite non-negative values")
+        if isinstance(max_pov, (bool, np.bool_)):
+            raise ValueError(f"max_pov must be numeric, not bool; got {max_pov!r}")
+        pov = float(max_pov)
+        if not np.isfinite(pov) or pov < 0.0:
+            raise ValueError(f"max_pov must be finite and non-negative; got {max_pov!r}")
+        self.adv20_array = arr
+        self.max_pov = pov
 
     def before_trade(self, ctx: TradeContext) -> TradeContext:
         if ctx.time >= self.adv20_array.shape[0]:
             return ctx
         adv_today = self.adv20_array[ctx.time]
-        cap = (adv_today * self.max_pov).astype(np.int64)
+        cap = np.floor(adv_today * self.max_pov).astype(np.int64)
         signs = np.sign(ctx.trades)
         magnitude = np.abs(ctx.trades).astype(np.int64)
         capped_magnitude = np.minimum(magnitude, cap)
