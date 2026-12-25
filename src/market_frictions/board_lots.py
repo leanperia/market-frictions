@@ -12,6 +12,7 @@ Override via the ``schedule`` constructor argument if PSE updates it.
 
 from __future__ import annotations
 
+from decimal import Decimal
 from typing import List, Sequence, Tuple
 
 import numpy as np
@@ -59,15 +60,16 @@ class BoardLotRounding(FrictionLayer):
 
         The lot is defined in the shares that **legally existed** on the trade
         date, but the panel counts shares on the current basis, so with
-        ``share_factor = f`` one legal share occupies ``f`` panel shares. The
-        constraint is therefore enforced in legal-share space and converted
-        back to panel units for the portfolio ledger.
+        ``share_factor = f`` one legal share occupies ``f`` panel shares.
+        Under fractional stock-dividend factors, ``k`` legal board lots are
+        represented in integer panel-share space by the floored lattice
+        ``p(k) = floor(k * lot * f)``.
 
-        PSE stock dividends make ``f`` fractional, so integral legal shares and
-        integral panel shares cannot both hold. The conversion back floors, and
-        the result is clamped to the original magnitude, so a rounding artifact
-        can only ever *reduce* a trade — it can never let one exceed what the
-        lot permits, and it can never manufacture shares.
+        Choosing the largest integer ``k >= 0`` with ``p(k) <= abs(shares)``
+        via exact integer-ratio arithmetic (independent of ambient ``Decimal``
+        context precision and float64 rounding) guarantees shrinkage, exact
+        boundary handling, and unconditional idempotence on the floored lot
+        lattice.
         """
         if shares == 0 or price <= 0:
             return shares, 0
@@ -80,10 +82,21 @@ class BoardLotRounding(FrictionLayer):
         if lot <= 1 and share_factor == 1.0:
             return shares, 0
 
-        legal = magnitude / share_factor
-        kept_legal = np.floor(legal / lot) * lot
-        kept = int(np.floor(kept_legal * share_factor))
-        kept = max(0, min(kept, magnitude))
+        if share_factor == 1.0:
+            kept = (magnitude // lot) * lot
+        else:
+            num, den = Decimal(str(share_factor)).as_integer_ratio()
+            lot_num = lot * num
+            if lot_num <= den:
+                kept = magnitude
+            else:
+                # Exact integer search for largest k >= 0 with (k * lot_num) // den <= magnitude
+                k = (magnitude * den) // lot_num
+                while ((k + 1) * lot_num) // den <= magnitude:
+                    k += 1
+                while k > 0 and (k * lot_num) // den > magnitude:
+                    k -= 1
+                kept = max(0, min((k * lot_num) // den, magnitude))
         blocked = magnitude - kept
         return sign * kept, blocked
 

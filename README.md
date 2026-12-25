@@ -175,7 +175,7 @@ pass the file to the CSV loader as `outage_calendar`.
 
 ## Development and citation
 
-Version 0.1.0 is in alpha. The API may change before 1.0.
+Version 0.2.0 is in alpha. The API may change before 1.0. (Tag `v0.1.0` preserves the original CIFEr 2027 execution traces.)
 
 ```bash
 python -m pip install -e ".[test]"

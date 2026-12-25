@@ -15,7 +15,7 @@ from .profiles import list_profiles, load_profile
 from .registry import build_layer, build_pipeline_from_config
 from .spread import DEFAULT_PSE_TICK_TABLE, pse_tick_spread
 
-__version__ = "0.1.0"
+__version__ = "0.2.0"
 
 __all__ = [
     "FrictionLayer",

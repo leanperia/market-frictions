@@ -59,12 +59,46 @@ class OutageFilter(FrictionLayer):
         session_minutes: int = DEFAULT_SESSION_MINUTES,
         block_full_day_only: bool = False,
     ) -> None:
+        if (
+            isinstance(session_minutes, (bool, np.bool_))
+            or not isinstance(session_minutes, (int, np.integer))
+            or int(session_minutes) <= 0
+        ):
+            raise ValueError(
+                f"session_minutes must be a strictly positive integer; got {session_minutes!r}"
+            )
         self.session_minutes = int(session_minutes)
         self.block_full_day_only = bool(block_full_day_only)
         self._by_date: Dict[pd.Timestamp, Dict] = {}
         for entry in outages:
             ts = pd.Timestamp(entry["date"])
-            self._by_date[ts.normalize()] = dict(entry)
+            if pd.isna(ts):
+                raise ValueError(f"Outage entry has an invalid date: {entry.get('date')!r}")
+            normalized_entry = dict(entry)
+            if "duration_minutes" in normalized_entry:
+                raw_dur = normalized_entry["duration_minutes"]
+                if raw_dur is None:
+                    if normalized_entry.get("nature") != "full_day_cancellation":
+                        raise ValueError(
+                            "Outage duration_minutes cannot be null for partial halts/delays"
+                        )
+                elif isinstance(raw_dur, (bool, np.bool_)):
+                    raise ValueError(
+                        f"Outage duration_minutes must be numeric, not bool; got {raw_dur!r}"
+                    )
+                else:
+                    try:
+                        dur = float(raw_dur)
+                    except (TypeError, ValueError) as exc:
+                        raise ValueError(
+                            f"Outage duration_minutes must be numeric; got {raw_dur!r}"
+                        ) from exc
+                    if not np.isfinite(dur) or dur < 0.0:
+                        raise ValueError(
+                            f"Outage duration_minutes must be finite and non-negative; got {raw_dur!r}"
+                        )
+                    normalized_entry["duration_minutes"] = dur
+            self._by_date[ts.normalize()] = normalized_entry
 
     @classmethod
     def from_yaml(cls, path: Union[str, Path], **kwargs) -> "OutageFilter":
@@ -77,8 +111,17 @@ class OutageFilter(FrictionLayer):
             return 0.0
         if self.block_full_day_only:
             return 1.0
-        dur = float(entry.get("duration_minutes", 0))
-        surviving = max(0.0, self.session_minutes - dur)
+        raw_dur = entry.get("duration_minutes", 0.0)
+        if raw_dur is None or isinstance(raw_dur, (bool, np.bool_)):
+            raise ValueError(
+                f"Outage duration_minutes must be finite and non-negative; got {raw_dur!r}"
+            )
+        dur = float(raw_dur)
+        if not np.isfinite(dur) or dur < 0.0:
+            raise ValueError(
+                f"Outage duration_minutes must be finite and non-negative; got {raw_dur!r}"
+            )
+        surviving = min(float(self.session_minutes), max(0.0, self.session_minutes - dur))
         return surviving / self.session_minutes
 
     def before_trade(self, ctx: TradeContext) -> TradeContext:

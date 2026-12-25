@@ -8,7 +8,7 @@ from market_frictions import spread
 
 
 def test_version_and_exports():
-    assert mf.__version__ == "0.1.0"
+    assert mf.__version__ == "0.2.0"
     for name in mf.__all__:
         assert hasattr(mf, name), name
 

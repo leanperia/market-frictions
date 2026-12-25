@@ -4,7 +4,7 @@ build-backend = "hatchling.build"
 
 [project]
 name = "market-frictions"
-version = "0.1.0"
+version = "0.2.0"
 description = "Composable market-friction models (fees, spreads, volume caps, market impact, settlement, board lots) for portfolio backtests and RL environments"
 readme = "README.md"
 license = "MIT"

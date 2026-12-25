@@ -85,26 +85,39 @@ def insert_full_day_outage_rows(df: pd.DataFrame, outages: Sequence[dict]) -> pd
     Some vendors omit cancelled sessions entirely. An outage-stress study
     needs those dates in the panel so the outage layer can block trades and
     report the blocked quantities.
-    Synthetic rows carry forward the previous close as OHLC and set derived
-    return-style features to zero.
+    Synthetic rows carry forward the previous observed close as OHLC, set
+    volume, dividends, and derived return-style features to zero, and mark
+    ``is_synthetic_halt = 1`` if present.
+
+    Note: ``load_env_config`` calls this helper before computing derived
+    columns (``daily_return``, ``volatility``, ``adv20``). Direct callers
+    supplying a DataFrame that already has those derived columns should
+    recompute them afterward (pre-existing derived columns on synthetic rows
+    are cleared to ``NaN`` here to avoid stale carry-forward).
     """
     if not outages:
         return df
 
     df = df.copy()
     df["date"] = pd.to_datetime(df["date"])
-    existing = set(pd.to_datetime(df["date"].unique()).normalize())
+    observed_dates = set(pd.to_datetime(df["date"].unique()).normalize())
+    existing = set(observed_dates)
     min_date = df["date"].min().normalize()
     max_date = df["date"].max().normalize()
     additions = []
 
-    for entry in outages:
-        if entry.get("nature") != "full_day_cancellation":
-            continue
-        outage_date = pd.Timestamp(entry["date"]).normalize()
+    eligible_dates = sorted(
+        {
+            pd.Timestamp(entry["date"]).normalize()
+            for entry in outages
+            if entry.get("nature") == "full_day_cancellation"
+        }
+    )
+
+    for outage_date in eligible_dates:
         if outage_date in existing or outage_date < min_date or outage_date > max_date:
             continue
-        previous_dates = [d for d in existing if d < outage_date]
+        previous_dates = [d for d in observed_dates if d < outage_date]
         if not previous_dates:
             continue
         previous_date = max(previous_dates)
@@ -122,6 +135,12 @@ def insert_full_day_outage_rows(df: pd.DataFrame, outages: Sequence[dict]) -> pd
                     rows[col] = previous_quote_close
         if "volume" in rows:
             rows["volume"] = 0
+        for div_col in ("dividend_per_panel_share", "cash_dividend", "dividend"):
+            if div_col in rows:
+                rows[div_col] = 0.0
+        for stale_col in ("daily_return", "volatility", "adv20"):
+            if stale_col in rows:
+                rows[stale_col] = np.nan
         if SYNTHETIC_HALT_COLUMN in rows:
             # The copied template row may be an observed session; the inserted
             # row never is.

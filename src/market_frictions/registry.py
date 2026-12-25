@@ -46,6 +46,11 @@ def _build_spread(params: Dict[str, Any], env_config: Mapping[str, Any]) -> Fric
     price_basis = (
         params.pop("price_basis", "quote_open") if tick_multiplier is not None else None
     )
+    cs_lag = (
+        params.pop("lag", 0)
+        if flat_spread is None and tick_multiplier is None
+        else None
+    )
     if params:
         unknown = ", ".join(sorted(map(repr, params)))
         raise ValueError(f"Unsupported spread parameters: {unknown}")
@@ -69,7 +74,10 @@ def _build_spread(params: Dict[str, Any], env_config: Mapping[str, Any]) -> Fric
             )
         spread = pse_tick_spread(prices, tick_multiplier=tick_multiplier, spread_floor=floor)
         return SpreadHaircut(
-            spread, spread_floor=floor, uses_closing_quotes=quote_key == "quote_price_array"
+            spread,
+            spread_floor=floor,
+            uses_closing_quotes=quote_key == "quote_price_array",
+            uses_same_day_hl=False,
         )
 
     missing = [key for key in ("high_array", "low_array") if key not in env_config]
@@ -79,10 +87,14 @@ def _build_spread(params: Dict[str, Any], env_config: Mapping[str, Any]) -> Fric
     if flat_spread is not None:
         # A profile can assume a constant effective spread when the daily
         # high–low estimate is too noisy. Use that value as the floor too.
-        spread = np.full(high.shape, float(flat_spread), dtype=np.float64)
-        return SpreadHaircut(spread, spread_floor=float(flat_spread))
-    spread = corwin_schultz_spread(high, env_config["low_array"], spread_floor=floor)
-    return SpreadHaircut(spread, spread_floor=floor)
+        flat_val = float(flat_spread)
+        if not np.isfinite(flat_val) or flat_val < 0.0:
+            raise ValueError(f"flat_spread must be non-negative and finite; got {flat_spread!r}")
+        spread = np.full(high.shape, flat_val, dtype=np.float64)
+        return SpreadHaircut(spread, spread_floor=flat_val, uses_same_day_hl=False)
+    return SpreadHaircut.from_corwin_schultz(
+        high, env_config["low_array"], spread_floor=floor, lag=cs_lag
+    )
 
 
 def _build_settlement(params: Dict[str, Any], env_config: Mapping[str, Any]) -> FrictionLayer:
@@ -134,11 +146,23 @@ def build_pipeline_from_config(
         if isinstance(friction_config, Sequence) and not isinstance(friction_config, Mapping)
         else list((friction_config or {}).get("layers", []))
     )
+    uses_next_open = any(spec.get("name") == "execution_timing" for spec in layer_specs)
     seen_ids: Dict[str, int] = {}
     layers = []
     for spec in layer_specs:
         name = spec["name"]
-        layer = build_layer(name, spec.get("params", {}), env_config, market=market)
+        params = dict(spec.get("params") or {})
+        if (
+            uses_next_open
+            and name == "spread"
+            and params.get("flat_spread") is None
+            and params.get("pse_tick_multiplier") is None
+            and params.get("lag") is None
+        ):
+            # Next-open execution cannot observe the execution session's high/low;
+            # lag Corwin-Schultz by 1 session so spreads stay strictly causal.
+            params["lag"] = 1
+        layer = build_layer(name, params, env_config, market=market)
         base_id = spec.get("id") or name
         seen_ids[base_id] = seen_ids.get(base_id, 0) + 1
         layer.layer_id = base_id if seen_ids[base_id] == 1 else f"{base_id}#{seen_ids[base_id]}"
