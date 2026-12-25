@@ -1319,7 +1319,10 @@ def test_signoff_blockers_sell_costs_inplace_spread_duplicate_settlement_and_dty
         layer_ok.spread_array[:] = cs
     # Even np.maximum.at or setflags(write=True) on layer_ok.spread_array cannot mutate internal storage
     view_copy = layer_ok.spread_array
-    np.maximum.at(view_copy, (1, 0), cs[1, 0])
+    try:
+        np.maximum.at(view_copy, (1, 0), cs[1, 0])
+    except ValueError:
+        pass  # NumPy >= 2.3 rejects ufunc.at on read-only arrays directly
     view_copy.setflags(write=True)
     view_copy[:] = cs
     np.testing.assert_array_equal(layer_ok.spread_array, lagged)
